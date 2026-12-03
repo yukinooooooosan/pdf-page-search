@@ -4,6 +4,9 @@ version = "0.1.0"
 description = "Offline PDF page search with Japanese and English OCR"
 edition = "2021"
 
+[features]
+smoke-test = []
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

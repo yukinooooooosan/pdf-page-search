@@ -16,6 +16,9 @@ use sha2::{Digest, Sha256};
 use tauri::{AppHandle, DragDropEvent, Emitter, Manager, State, WebviewEvent};
 use tauri_plugin_dialog::DialogExt;
 
+#[cfg(feature = "smoke-test")]
+mod smoke;
+
 const SAMPLE: &[u8] = include_bytes!("../../dist/sample.pdf");
 const CHUNK_SIZE: u64 = 4 * 1024 * 1024;
 
@@ -139,6 +142,12 @@ impl OpenFiles {
 
 #[tauri::command]
 async fn choose_files(app: AppHandle, text_only: bool) -> CommandResult<Vec<FileDescriptor>> {
+    #[cfg(feature = "smoke-test")]
+    if let Some(test) = app.try_state::<smoke::Smoke>() {
+        return app
+            .state::<OpenFiles>()
+            .register_paths(test.take_selection()?);
+    }
     tauri::async_runtime::spawn_blocking(move || {
         let window = app
             .get_webview_window("main")
@@ -223,6 +232,11 @@ fn write_text(path: &Path, text: &str) -> std::io::Result<()> {
 
 #[tauri::command]
 async fn save_text(app: AppHandle, name: String, text: String) -> CommandResult<bool> {
+    #[cfg(feature = "smoke-test")]
+    if let Some(test) = app.try_state::<smoke::Smoke>() {
+        write_text(&test.export_path(), &text).map_err(|error| error.to_string())?;
+        return Ok(true);
+    }
     tauri::async_runtime::spawn_blocking(move || {
         let window = app
             .get_webview_window("main")
@@ -246,8 +260,32 @@ async fn save_text(app: AppHandle, name: String, text: String) -> CommandResult<
     .map_err(|error| error.to_string())?
 }
 
+fn emit_dropped_files(webview: &tauri::Webview, paths: Vec<PathBuf>) {
+    let _ = webview.emit("pdf-drop-overlay", false);
+    let webview = webview.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        match webview.state::<OpenFiles>().register_paths(paths) {
+            Ok(files) => {
+                let _ = webview.emit("pdf-drop-files", files);
+            }
+            Err(error) => {
+                let _ = webview.emit("pdf-drop-error", error);
+            }
+        }
+    });
+}
+
+macro_rules! desktop_commands {
+    ($($extra:path),*) => {
+        tauri::generate_handler![
+            choose_files, open_sample, read_range, file_fingerprint, close_file, save_text
+            $(, $extra)*
+        ]
+    };
+}
+
 fn main() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .manage(OpenFiles::default())
         .plugin(tauri_plugin_dialog::init())
         .on_webview_event(|webview, event| {
@@ -259,33 +297,18 @@ fn main() {
                     DragDropEvent::Leave => {
                         let _ = webview.emit("pdf-drop-overlay", false);
                     }
-                    DragDropEvent::Drop { paths, .. } => {
-                        let _ = webview.emit("pdf-drop-overlay", false);
-                        let webview = webview.clone();
-                        let paths = paths.clone();
-                        tauri::async_runtime::spawn_blocking(move || {
-                            match webview.state::<OpenFiles>().register_paths(paths) {
-                                Ok(files) => {
-                                    let _ = webview.emit("pdf-drop-files", files);
-                                }
-                                Err(error) => {
-                                    let _ = webview.emit("pdf-drop-error", error);
-                                }
-                            }
-                        });
-                    }
+                    DragDropEvent::Drop { paths, .. } => emit_dropped_files(webview, paths.clone()),
                     _ => {}
                 }
             }
-        })
-        .invoke_handler(tauri::generate_handler![
-            choose_files,
-            open_sample,
-            read_range,
-            file_fingerprint,
-            close_file,
-            save_text
-        ])
+        });
+
+    #[cfg(feature = "smoke-test")]
+    let builder = smoke::install(builder).invoke_handler(desktop_commands!(smoke::smoke_control));
+    #[cfg(not(feature = "smoke-test"))]
+    let builder = builder.invoke_handler(desktop_commands!());
+
+    builder
         .run(tauri::generate_context!())
         .expect("failed to run PDF Page Search");
 }

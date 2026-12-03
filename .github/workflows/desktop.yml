@@ -18,7 +18,7 @@ permissions:
 
 concurrency:
   group: desktop-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   windows:
@@ -60,6 +60,11 @@ jobs:
           path: PDFPageSearch-windows-x64.zip
           if-no-files-found: error
           compression-level: 0
+      - name: Verify the Windows desktop window
+        run: |
+          npm run tauri -- build --ci --no-bundle --features smoke-test --target x86_64-pc-windows-msvc -- --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/run_native_smoke.py src-tauri/target/x86_64-pc-windows-msvc/release/pdf-page-search.exe
 
   macos:
     name: macOS Apple Silicon
@@ -99,3 +104,9 @@ jobs:
           path: PDFPageSearch-macos-arm64.zip
           if-no-files-found: error
           compression-level: 0
+      - name: Verify the macOS desktop window
+        env:
+          APPLE_SIGNING_IDENTITY: "-"
+        run: |
+          npm run tauri -- build --ci --bundles app --features smoke-test --target aarch64-apple-darwin -- --locked
+          python3 scripts/run_native_smoke.py "src-tauri/target/aarch64-apple-darwin/release/bundle/macos/PDF Page Search.app/Contents/MacOS/pdf-page-search"

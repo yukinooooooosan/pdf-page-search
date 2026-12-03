@@ -50,3 +50,5 @@ APPLE_SIGNING_IDENTITY=- npm run tauri -- build --bundles app --target aarch64-a
 アプリは `src-tauri/target/aarch64-apple-darwin/release/bundle/macos/PDF Page Search.app` にできます。
 
 配布ZIPの作成手順は `.github/workflows/desktop.yml` にあります。既定ブランチにワークフローが入ったあとは、Actions画面の **Run workflow** からも実行できます。
+
+Actionsは配布ZIPのアップロード後、検証用ビルドのネイティブウィンドウでサンプル検索とTXTの往復を実行します。検証ではファイルダイアログに代えてテスト用ファイルを渡します。配布版にはこの検証機能を含めていません。
