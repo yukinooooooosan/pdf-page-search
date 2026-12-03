@@ -64,7 +64,14 @@
     };
 
     $("#open-demo").click();
-    await waitFor("Sample OCR did not complete", () => $("#status").textContent === "6 / 6 ページ解析済み", 95000);
+    await waitFor("Sample OCR did not complete", () => {
+      if (!$("#file-error").hidden) throw new Error($("#file-error").textContent);
+      const status = $("#status");
+      if (status.classList.contains("error") && $("#pause-ocr").textContent === "解析を再開") {
+        throw new Error(status.textContent);
+      }
+      return status.textContent === "6 / 6 ページ解析済み";
+    }, 95000);
     assertResults();
     await waitFor("Page 1 did not render", () => checkActive(1));
     completed.push("Sample search returned only original pages 1, 4 and 6.");
@@ -99,6 +106,6 @@
     completed.push("The native drop handler's file event displayed a fingerprint mismatch.");
     await invoke("finish", `PASS\n${completed.join("\n")}\n`);
   } catch (error) {
-    await invoke("finish", `FAIL\n${completed.join("\n")}\n${error?.stack || error}\n`);
+    await invoke("finish", `FAIL\n${completed.join("\n")}\n${error}\n${error?.stack || ""}\n`);
   }
 })();
