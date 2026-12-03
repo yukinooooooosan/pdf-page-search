@@ -9,7 +9,18 @@ class DesktopFile {
   }
 
   slice(start, end) {
-    return {arrayBuffer: () => invoke("read_range", {id: this.id, start, end})};
+    return {arrayBuffer: () => this.readRange(start, end)};
+  }
+
+  async readRange(start, end) {
+    if (end - start <= chunkSize) return invoke("read_range", {id: this.id, start, end});
+    // PDF.js can request a full image stream spanning several of our IPC chunks.
+    const data = new Uint8Array(end - start);
+    for (let offset = start; offset < end; offset += chunkSize) {
+      const part = await invoke("read_range", {id: this.id, start: offset, end: Math.min(offset + chunkSize, end)});
+      data.set(new Uint8Array(part), offset - start);
+    }
+    return data.buffer;
   }
 
   async text() {
