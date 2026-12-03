@@ -338,12 +338,22 @@ async function getOCR(language) {
   }
 }
 
-function extractText(items) {
+async function extractText(page) {
+  // WKWebView supports stream readers, but not PDF.js's async stream iteration.
+  const reader = page.streamTextContent().getReader();
   let text = "";
-  for (const item of items) {
-    if (!("str" in item)) continue;
-    text += item.str;
-    if (item.hasEOL) text += "\n";
+  try {
+    for (;;) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      for (const item of value.items) {
+        if (!("str" in item)) continue;
+        text += item.str;
+        if (item.hasEOL) text += "\n";
+      }
+    }
+  } finally {
+    reader.releaseLock();
   }
   return text.trim();
 }
@@ -387,7 +397,7 @@ async function analyse(session) {
         session.stage = `${n}ページ目を解析中`;
         updateProgress(session);
         const page = await session.pdf.getPage(n);
-        const raw = extractText((await page.getTextContent()).items);
+        const raw = await extractText(page);
         if (raw) {
           record = {kind: "text", text: raw};
         } else {

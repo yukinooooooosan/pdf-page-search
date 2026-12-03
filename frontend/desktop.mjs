@@ -1,6 +1,11 @@
 const {core: {invoke}, event: {listen}} = window.__TAURI__;
 const chunkSize = 4 * 1024 * 1024;
 
+async function readChunk(id, start, end) {
+  const data = await invoke("read_range", {id, start, end});
+  return data instanceof ArrayBuffer ? data : new Uint8Array(data).buffer;
+}
+
 class DesktopFile {
   constructor({id, name, size}) {
     this.id = id;
@@ -13,11 +18,11 @@ class DesktopFile {
   }
 
   async readRange(start, end) {
-    if (end - start <= chunkSize) return invoke("read_range", {id: this.id, start, end});
+    if (end - start <= chunkSize) return readChunk(this.id, start, end);
     // PDF.js can request a full image stream spanning several of our IPC chunks.
     const data = new Uint8Array(end - start);
     for (let offset = start; offset < end; offset += chunkSize) {
-      const part = await invoke("read_range", {id: this.id, start: offset, end: Math.min(offset + chunkSize, end)});
+      const part = await readChunk(this.id, offset, Math.min(offset + chunkSize, end));
       data.set(new Uint8Array(part), offset - start);
     }
     return data.buffer;
