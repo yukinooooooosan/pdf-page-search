@@ -1,0 +1,57 @@
+const {core: {invoke}, event: {listen}} = window.__TAURI__;
+const chunkSize = 4 * 1024 * 1024;
+
+class DesktopFile {
+  constructor({id, name, size}) {
+    this.id = id;
+    this.name = name;
+    this.size = size;
+  }
+
+  slice(start, end) {
+    return {arrayBuffer: () => invoke("read_range", {id: this.id, start, end})};
+  }
+
+  async text() {
+    const decoder = new TextDecoder();
+    const parts = [];
+    for (let start = 0; start < this.size; start += chunkSize) {
+      const buffer = await this.slice(start, Math.min(start + chunkSize, this.size)).arrayBuffer();
+      parts.push(decoder.decode(buffer, {stream: true}));
+    }
+    parts.push(decoder.decode());
+    return parts.join("");
+  }
+
+  fingerprint() {
+    return invoke("file_fingerprint", {id: this.id});
+  }
+
+  close() {
+    void invoke("close_file", {id: this.id}).catch(console.error);
+  }
+}
+
+function filesFrom(descriptions) {
+  return descriptions.map(file => new DesktopFile(file));
+}
+
+export async function chooseFiles(textOnly) {
+  return filesFrom(await invoke("choose_files", {textOnly}));
+}
+
+export async function openSample() {
+  return new DesktopFile(await invoke("open_sample"));
+}
+
+export function saveText(name, text) {
+  return invoke("save_text", {name, text});
+}
+
+export async function listenForDrop({overlay, drop, error}) {
+  await Promise.all([
+    listen("pdf-drop-overlay", event => overlay(event.payload)),
+    listen("pdf-drop-files", event => drop(filesFrom(event.payload))),
+    listen("pdf-drop-error", event => error(event.payload))
+  ]);
+}

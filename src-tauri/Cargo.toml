@@ -1,0 +1,15 @@
+[package]
+name = "pdf-page-search"
+version = "0.1.0"
+description = "Offline PDF page search with Japanese and English OCR"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tempfile = "3"
