@@ -1,71 +1,13 @@
-name: Desktop builds
+name: macOS WebView diagnostics
 
 on:
-  workflow_dispatch:
   push:
-    branches: [main, "codex/**"]
-    paths:
-      - ".github/workflows/desktop.yml"
-      - "frontend/**"
-      - "scripts/**"
-      - "src-tauri/**"
-      - "package*.json"
-      - "PDFPageSearch-portable.zip"
-      - "README.md"
+    branches: [diagnostics/macos-webview]
 
 permissions:
   contents: read
 
-concurrency:
-  group: desktop-${{ github.ref }}
-  cancel-in-progress: false
-
 jobs:
-  windows:
-    name: Windows x64 portable
-    runs-on: windows-2022
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
-        with:
-          node-version: "24"
-          cache: npm
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-      - run: rustup target add x86_64-pc-windows-msvc
-      - run: npm ci
-      - run: python scripts/prepare_frontend.py
-      - run: npm run tauri -- build --ci --no-bundle --target x86_64-pc-windows-msvc -- --locked
-      - name: Package the exe and the offline WebView2 installer
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $folder = 'PDFPageSearch-windows-x64'
-          New-Item -ItemType Directory -Path $folder | Out-Null
-          Copy-Item 'src-tauri/target/x86_64-pc-windows-msvc/release/pdf-page-search.exe' "$folder/PDFPageSearch.exe"
-          Copy-Item 'README.md', 'dist/sample.pdf' $folder
-          Copy-Item 'dist/licenses' $folder -Recurse
-          $installer = "$folder/MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
-          Invoke-WebRequest 'https://go.microsoft.com/fwlink/?linkid=2124701' -OutFile $installer
-          $signature = Get-AuthenticodeSignature $installer
-          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') {
-            throw "WebView2 installer signature: $($signature.Status) $($signature.StatusMessage)"
-          }
-          Compress-Archive -Path $folder -DestinationPath "$folder.zip"
-      - uses: actions/upload-artifact@v6
-        with:
-          name: PDFPageSearch-windows-x64
-          path: PDFPageSearch-windows-x64.zip
-          if-no-files-found: error
-          compression-level: 0
-      - name: Verify the Windows desktop window
-        run: |
-          npm run tauri -- build --ci --no-bundle --features smoke-test --target x86_64-pc-windows-msvc -- --locked
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python scripts/run_native_smoke.py src-tauri/target/x86_64-pc-windows-msvc/release/pdf-page-search.exe
-
   macos:
     name: macOS Apple Silicon
     runs-on: macos-15
@@ -82,28 +24,6 @@ jobs:
       - run: rustup target add aarch64-apple-darwin
       - run: npm ci
       - run: python3 scripts/prepare_frontend.py
-      - name: Build the app
-        env:
-          APPLE_SIGNING_IDENTITY: "-"
-        run: npm run tauri -- build --ci --bundles app --target aarch64-apple-darwin -- --locked
-      - name: Package the arm64 app bundle
-        run: |
-          set -euo pipefail
-          folder="PDFPageSearch-macos-arm64"
-          mkdir "$folder"
-          app="src-tauri/target/aarch64-apple-darwin/release/bundle/macos/PDF Page Search.app"
-          test "$(lipo -archs "$app/Contents/MacOS/pdf-page-search")" = arm64
-          codesign --verify --deep --strict "$app"
-          ditto "$app" "$folder/PDF Page Search.app"
-          cp README.md dist/sample.pdf "$folder/"
-          ditto dist/licenses "$folder/licenses"
-          ditto -c -k --sequesterRsrc --keepParent "$folder" "$folder.zip"
-      - uses: actions/upload-artifact@v6
-        with:
-          name: PDFPageSearch-macos-arm64
-          path: PDFPageSearch-macos-arm64.zip
-          if-no-files-found: error
-          compression-level: 0
       - name: Verify the macOS desktop window
         env:
           APPLE_SIGNING_IDENTITY: "-"
