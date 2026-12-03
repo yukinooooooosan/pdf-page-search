@@ -52,7 +52,10 @@
       <div class="viewer-bar">
         <div class="file-heading"><strong id="file-name">PDFビュー</strong><span id="file-detail"></span></div>
         <div class="view-actions">
-          <button id="all-pages" class="button low" disabled>全ページ</button>
+          <div class="page-view-controls" role="group" aria-label="表示ページ">
+            <button id="all-pages" type="button" class="button low" aria-controls="page-list" aria-pressed="true" disabled>全ページ</button>
+            <button id="matching-pages" type="button" class="button low" aria-controls="page-list" aria-pressed="false" disabled>該当ページのみ</button>
+          </div>
           <div class="zoom-controls" aria-label="表示倍率">
             <button id="zoom-out" class="button low" aria-label="縮小" disabled>−</button>
             <button id="zoom-fit" class="button low" title="ページ幅に合わせる" disabled>幅に合わせる</button>

@@ -24,7 +24,8 @@ const ui = {
   query: $("query"), submit: $("submit-search"), status: $("status"), count: $("results-count"),
   message: $("results-message"), name: $("file-name"), detail: $("file-detail"), empty: $("empty-state"),
   save: $("save-txt"), pause: $("pause-ocr"), language: $("ocr-language"),
-  all: $("all-pages"), zoomFit: $("zoom-fit"), zoomIn: $("zoom-in"), zoomOut: $("zoom-out")
+  all: $("all-pages"), matching: $("matching-pages"),
+  zoomFit: $("zoom-fit"), zoomIn: $("zoom-in"), zoomOut: $("zoom-out")
 };
 let current;
 let pendingPDFLoad = 0;
@@ -175,7 +176,8 @@ async function loadPDF(file, textFile) {
     current = null;
     void old.dispose();
   }
-  for (const element of [ui.submit, ui.save, ui.pause, ui.all, ui.zoomFit, ui.zoomIn, ui.zoomOut]) element.disabled = true;
+  for (const element of [ui.submit, ui.save, ui.pause, ui.zoomFit, ui.zoomIn, ui.zoomOut]) element.disabled = true;
+  showPageView();
   ui.results.replaceChildren();
   ui.history.replaceChildren();
   ui.count.textContent = "";
@@ -215,7 +217,7 @@ async function loadPDF(file, textFile) {
     const firstViewport = firstPage.getViewport({scale: 1});
     session = {
       file, pdf, dispose, aspect: firstViewport.width / firstViewport.height, aspects: new Map(),
-      records: new Map(), resolved: 0, errors: 0, history: [], query: "", matches: [],
+      records: new Map(), resolved: 0, errors: 0, history: [], query: "", matches: [], showMatchesOnly: false,
       zoom: 1, active: 1, preparing: true, viewerWidth: ui.viewer.clientWidth, language: ui.language.value
     };
     loadingPDF = undefined;
@@ -442,6 +444,7 @@ function search(value) {
   if (!current || composition) return;
   const query = value.trim();
   current.query = query;
+  current.showMatchesOnly = Boolean(query);
   ui.query.value = query;
   if (query) remember(current, query);
   showHistory(current);
@@ -458,7 +461,6 @@ function showResults(session, rebuild = false) {
     : session.resolved < session.pdf.numPages || session.errors
       ? "解析済みのページに一致はありません。"
       : "一致する文字列はありません。";
-  ui.all.disabled = !session.query;
   if (session.query || rebuild) {
     const fragment = document.createDocumentFragment();
     for (const result of results) {
@@ -487,8 +489,25 @@ function showResults(session, rebuild = false) {
     }
     ui.results.replaceChildren(fragment);
   }
-  const ids = session.query ? results.map(result => result.page) : Array.from({length: session.pdf.numPages}, (_, i) => i + 1);
-  setPages(session, ids);
+  showPageView(session);
+}
+
+function showPageView(session) {
+  const filtered = Boolean(session?.showMatchesOnly);
+  ui.all.disabled = !session;
+  ui.matching.disabled = !session?.query;
+  ui.all.setAttribute("aria-pressed", String(!filtered));
+  ui.matching.setAttribute("aria-pressed", String(filtered));
+  if (!session) return;
+  const ids = filtered ? session.matches.map(result => result.page)
+    : Array.from({length: session.pdf.numPages}, (_, i) => i + 1);
+  setPages(session, ids, filtered);
+}
+
+function setPageView(filtered) {
+  if (!current || current.showMatchesOnly === filtered) return;
+  current.showMatchesOnly = filtered;
+  showPageView(current);
 }
 
 const rendered = new Map();
@@ -526,14 +545,14 @@ function resetRendering() {
   pageIDs = [];
   ui.pages.replaceChildren();
 }
-function setPages(session, ids) {
-  const filtered = Boolean(session.query);
+function setPages(session, ids, filtered) {
   if (pageMode === filtered && ids.length === pageIDs.length && ids.every((id, index) => id === pageIDs[index])) {
     updateActive();
     return;
   }
-  const anchor = document.getElementById(`sheet-${session.active}`);
-  const offset = anchor ? anchor.offsetTop - ui.viewer.scrollTop : 0;
+  const anchorPage = session.active ?? session.lastViewedPage ?? 1;
+  const anchor = document.getElementById(`sheet-${anchorPage}`);
+  const offset = anchor ? anchor.offsetTop - ui.viewer.scrollTop : 8;
   resetRendering();
   pageIDs = ids;
   pageMode = filtered;
@@ -546,7 +565,7 @@ function setPages(session, ids) {
     sheet.style.setProperty("--aspect", session.aspects.get(id) ?? session.aspect);
     const figure = document.createElement("figure");
     const caption = document.createElement("figcaption");
-    caption.textContent = `PDF ${id}ページ目${session.query ? ` · 検索結果 ${index + 1}/${ids.length}` : ""}`;
+    caption.textContent = `PDF ${id}ページ目${filtered ? ` · 検索結果 ${index + 1}/${ids.length}` : ""}`;
     const paper = document.createElement("div");
     paper.className = "page-paper";
     figure.append(caption);
@@ -556,9 +575,16 @@ function setPages(session, ids) {
   ui.pages.append(fragment);
   resizePaper();
   for (const sheet of ui.pages.children) pageObserver.observe(sheet);
-  const nextAnchor = document.getElementById(`sheet-${session.active}`);
-  ui.viewer.scrollTop = nextAnchor ? Math.max(0, nextAnchor.offsetTop - offset) : 0;
-  session.active = nextAnchor ? session.active : ids[0];
+  const nextAnchor = document.getElementById(`sheet-${anchorPage}`);
+  if (nextAnchor) {
+    ui.viewer.scrollTop = Math.max(0, nextAnchor.offsetTop - offset);
+  } else if (ids.length) {
+    // Use the preceding hit when the nearest pages are equally far away.
+    const nearest = ids.reduce((closest, id) => (
+      Math.abs(id - anchorPage) < Math.abs(closest - anchorPage) ? id : closest
+    ));
+    jump(nearest);
+  }
   updateActive();
 }
 function resizePaper() {
@@ -582,6 +608,7 @@ function jump(number) {
 }
 function setActive(session, number) {
   session.active = number;
+  if (number !== undefined) session.lastViewedPage = number;
   const old = ui.results.querySelector('button[aria-current="true"]');
   if (old && Number(old.dataset.page) !== number) old.setAttribute("aria-current", "false");
   const match = ui.results.querySelector(`button[data-page="${number}"]`);
@@ -704,13 +731,11 @@ ui.query.addEventListener("keydown", event => {
   if (event.key === "Enter" && (event.isComposing || composition || event.keyCode === 229)) event.preventDefault();
 });
 $("search-form").onsubmit = event => { event.preventDefault(); search(ui.query.value); };
-ui.all.onclick = () => {
-  if (!current) return;
-  current.query = "";
-  ui.query.value = "";
-  showHistory(current);
-  showResults(current, true);
-};
+ui.query.addEventListener("input", () => {
+  if (!ui.query.value && current?.query) search("");
+});
+ui.all.onclick = () => setPageView(false);
+ui.matching.onclick = () => setPageView(true);
 ui.zoomFit.onclick = () => zoom(1);
 ui.zoomIn.onclick = () => current && zoom(current.zoom + .2);
 ui.zoomOut.onclick = () => current && zoom(current.zoom - .2);
