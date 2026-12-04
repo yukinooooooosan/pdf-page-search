@@ -1,0 +1,42 @@
+name: Publish verified Windows v0.2.0-preview
+
+on:
+  push:
+    branches: [release/pdf-page-search-v0.2.0-preview]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    if: github.repository == 'yukinooooooosan/pdf-page-search'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: PDFPageSearch-windows-x64
+          run-id: 47235018458
+          github-token: ${{ github.token }}
+      - name: Confirm the verified build and publish a new prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          filename=PDFPageSearch-windows-x64.zip
+          release=v0.2.0-preview
+          revision=356a185e1109f6412030605e2c27c448dbe1f35d
+          result="$(gh run view 47235018458 --repo "$GITHUB_REPOSITORY" --json conclusion,headSha --jq '[.conclusion,.headSha] | join(" ")')"
+          test "$result" = "success $revision"
+          sha256sum -c <<'CHECKSUM'
+          2a6bf48b745c3d01de1d71cf2e6d4e3ede742d2d13483fb530b05e23c1677738  PDFPageSearch-windows-x64.zip
+          CHECKSUM
+          test "$(stat -c%s "$filename")" = 252556599
+          gh release create "$release" "$filename" --repo "$GITHUB_REPOSITORY" --target "$revision" --prerelease --latest=false \
+            --title 'PDF Page Search v0.2.0-preview · Windows x64 OCR' --notes-file .github/windows-v0.2.0-preview-notes.md
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$release" \
+            --jq '{tag_name, draft, prerelease, html_url, assets: [.assets[] | {name,size,digest,browser_download_url}]}'
