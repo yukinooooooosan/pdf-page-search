@@ -13,6 +13,8 @@ def main(path, output):
         names = set(archive.namelist())
         if any("webview2runtimeinstaller" in name.casefold() for name in names):
             raise ValueError("The portable ZIP must omit the WebView2 installer")
+        if any("opencv_videoio_ffmpeg" in name.casefold() for name in names):
+            raise ValueError("The headless OCR package must omit the optional FFmpeg video plugin")
         required = [
             "PDFPageSearch.exe", "README.md", "sample.pdf", "licenses/ocr/CORE-LICENSE",
             "ndlocr/worker.py", "ndlocr/runtime/python.exe", "ndlocr/runtime/python312.zip",
@@ -20,6 +22,7 @@ def main(path, output):
             "licenses/NDLOCR-Lite/NDLOCR-Lite-CC-BY-4.0.txt",
             "licenses/NDLOCR-Lite/NDLOCR-Lite-dependency-licenses.txt",
             "licenses/NDLOCR-Lite/Python-3.12.10.txt",
+            "licenses/NDLOCR-Lite/FlatBuffers-LICENSE.txt", "licenses/NDLOCR-Lite/tqdm-LICENCE.txt",
             "ndlocr/runtime/packages/onnxruntime/__init__.py",
             "ndlocr/runtime/packages/cv2/__init__.py",
         ]

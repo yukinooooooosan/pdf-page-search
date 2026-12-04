@@ -46,6 +46,20 @@ def copy_ndl(upstream, destination, licenses):
         shutil.copy2(source / "model" / name, engine / "model" / name)
     for name in ("deim", "parseq", "ocr", "ndl_parser", "pdf_output_utils", "tablecenternet", "version"):
         shutil.copy2(source / f"{name}.py", engine)
+    # The optional upstream XML-file utilities use lxml. Defer those imports
+    # so the official OCR and table code can run without that wheel.
+    parser = engine / "ndl_parser.py"
+    text = parser.read_text(encoding="utf-8")
+    replacements = {
+        "from lxml import etree as ET\n": "",
+        "        tree = ET.parse(xml_path)": "        from lxml import etree as ET\n\n        tree = ET.parse(xml_path)",
+        "        node = ET.fromstring(": "        from lxml import etree as ET\n\n        node = ET.fromstring(",
+    }
+    for original, replacement in replacements.items():
+        if text.count(original) != 1:
+            raise ValueError("The NDLOCR-Lite optional lxml imports have changed")
+        text = text.replace(original, replacement)
+    parser.write_text(text, encoding="utf-8")
     for name in ("config", "reading_order"):
         shutil.copytree(source / name, engine / name, ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copy2(ADAPTER / "worker.py", destination)
@@ -53,7 +67,8 @@ def copy_ndl(upstream, destination, licenses):
     shutil.copy2(upstream / "LICENCE", licenses / "NDLOCR-Lite-CC-BY-4.0.txt")
     # Includes the full DINOv3 agreement shipped by NDL with the DEIMv2 weights.
     shutil.copy2(upstream / "LICENCE_DEPENDENCEIES", licenses / "NDLOCR-Lite-dependency-licenses.txt")
-    shutil.copy2(ADAPTER / "NOTICE.md", licenses)
+    for notice in ("NOTICE.md", "FlatBuffers-LICENSE.txt", "tqdm-LICENCE.txt"):
+        shutil.copy2(ADAPTER / notice, licenses)
 
 
 def copy_msvc_runtime(runtime):
@@ -63,9 +78,11 @@ def copy_msvc_runtime(runtime):
         "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath",
     ], text=True).strip()
     redist = Path(installation) / "VC/Redist/MSVC"
-    versions = sorted(redist.glob("*/x64/Microsoft.VC143.CRT"), key=lambda path: (
-        tuple(map(int, path.parents[1].name.split(".")))
-    ), reverse=True)
+    versions = sorted(
+        redist.glob("*/x64/Microsoft.VC143.CRT"),
+        key=lambda path: tuple(map(int, path.parents[1].name.split("."))),
+        reverse=True,
+    )
     if not installation or not versions:
         raise RuntimeError("Visual Studio 2022 x64 app-local CRT redistributables are required.")
     for dll in versions[0].glob("*.dll"):
@@ -86,6 +103,9 @@ def prepare_runtime(runtime, licenses, temporary):
         "--no-deps", "--require-hashes", "--no-compile", "--target", str(runtime / "packages"),
         "-r", str(ADAPTER / "requirements-win-x64.txt"),
     ], check=True)
+    # OpenCV image operations work without its optional FFmpeg video plugin.
+    for plugin in (runtime / "packages" / "cv2").glob("opencv_videoio_ffmpeg*.dll"):
+        plugin.unlink()
     copy_msvc_runtime(runtime)
     shutil.copy2(ADAPTER / "requirements-win-x64.txt", licenses)
 

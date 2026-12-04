@@ -228,9 +228,38 @@ try {
   }
   assert(visibleRows.some(row => row.includes("137") && row.includes("点検")), "visible table shows row associations");
   assert.match(output, /=== PDF PAGE 2 \(ocr\) ===[\s\S]*137/);
+  await evaluate(() => new Promise((resolve, reject) => {
+    const request = indexedDB.open("pdf-page-search", 1);
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const transaction = db.transaction("pages", "readwrite");
+      transaction.objectStore("pages").clear();
+      transaction.oncomplete = () => { db.close(); resolve(); };
+      transaction.onerror = () => { db.close(); reject(transaction.error); };
+    };
+  }));
+  await evaluate(() => setTimeout(() => location.reload(), 50));
+  await until(() => evaluate(() => document.documentElement.dataset.ready === "true" &&
+    !document.querySelector("#empty-state").hidden), "fresh viewer with no page cache");
   await evaluate(() => document.querySelector("#open-txt").click());
   await dialog("検索用TXTを選択", exported);
+  await until(() => evaluate(() => document.querySelector("#status").textContent.includes("TXTを受け取りました")),
+    "TXT queued to open with the matching PDF");
+  await evaluate(() => {
+    const status = document.querySelector("#status");
+    window.analysisStages = [];
+    new MutationObserver(() => window.analysisStages.push(status.textContent)).observe(status, {childList: true});
+    document.querySelector("#open-pdf").click();
+  });
+  await dialog(openTitle, fixture);
+  await until(() => evaluate(() => document.querySelector("#status").textContent === "2 / 2 ページ解析済み"),
+    "matching PDF and exported TXT reloaded");
   assert.deepEqual(await search(quantity), [2]);
+  await jump(2);
+  assert.deepEqual(await evaluate(() => Array.from(document.querySelectorAll("#page-table-list tr"),
+    row => Array.from(row.cells, cell => cell.textContent.trim()).filter(Boolean))), visibleRows);
+  assert.deepEqual(await evaluate(() => window.analysisStages.filter(status => status.includes("ページ目を解析中"))), []);
   assert.deepEqual(webview.blocked, [], "OCR tried to reach an external HTTP(S) service");
   const report = {fixture: fileName, tesseract, ndlocr, table: {rows: table.rows, columns: table.columns,
     quantityColumn: header.column, visibleRows}, externalHttpRequests: webview.blocked, txtRoundTrip: true};

@@ -16,6 +16,12 @@ $target = [Windows.Automation.AndCondition]::new($byPid, $byTitle)
 $deadline = [DateTime]::UtcNow.AddSeconds(22)
 do {
     $dialog = $root.FindFirst([Windows.Automation.TreeScope]::Children, $target)
+    if ($null -eq $dialog) {
+        foreach ($window in $root.FindAll([Windows.Automation.TreeScope]::Children, $byPid)) {
+            $dialog = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $target)
+            if ($null -ne $dialog) { break }
+        }
+    }
     if ($null -ne $dialog) { break }
     Start-Sleep -Milliseconds 150
 } while ([DateTime]::UtcNow -lt $deadline)
