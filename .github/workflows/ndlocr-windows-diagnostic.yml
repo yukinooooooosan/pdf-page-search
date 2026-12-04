@@ -1,0 +1,50 @@
+name: Diagnose Windows file picker on the packaged app
+on:
+  push:
+    branches: ['diagnostics/ndlocr-dialog']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  windows-verify:
+    name: Verify the extracted Windows ZIP
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v7
+        with:
+          name: PDFPageSearch-windows-x64
+          run-id: 47233058467
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Extract and inspect the distribution
+        run: python scripts/check_windows_zip.py PDFPageSearch-windows-x64.zip extracted
+      - name: Verify both engines in the distributed executable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path (Get-Location) 'extracted/PDFPageSearch-windows-x64'
+          $app = Join-Path $root 'PDFPageSearch.exe'
+          $python = Join-Path $root 'ndlocr/runtime/python.exe'
+          $exeRule = 'PDFPageSearch verification - app offline'
+          $ocrRule = 'PDFPageSearch verification - NDLOCR offline'
+          try {
+            New-NetFirewallRule -DisplayName $exeRule -Direction Outbound -Program $app -Action Block | Out-Null
+            New-NetFirewallRule -DisplayName $ocrRule -Direction Outbound -Program $python -Action Block | Out-Null
+            node scripts/verify_windows_app.mjs $app windows-ocr-verification.json
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Add-Content $env:GITHUB_STEP_SUMMARY '### Extracted Windows application and OCR checks'
+            Add-Content $env:GITHUB_STEP_SUMMARY '```json'
+            Get-Content windows-ocr-verification.json | Add-Content $env:GITHUB_STEP_SUMMARY
+            Add-Content $env:GITHUB_STEP_SUMMARY '```'
+          } finally {
+            Remove-NetFirewallRule -DisplayName $exeRule -ErrorAction SilentlyContinue
+            Remove-NetFirewallRule -DisplayName $ocrRule -ErrorAction SilentlyContinue
+          }
+

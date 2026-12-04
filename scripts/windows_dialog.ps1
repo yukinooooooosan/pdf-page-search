@@ -27,7 +27,7 @@ do {
 } while ([DateTime]::UtcNow -lt $deadline)
 if ($null -eq $dialog) {
     $windows = $root.FindAll([Windows.Automation.TreeScope]::Children, $byPid)
-    $names = @($windows | ForEach-Object { $_.Current.Name }) -join ', '
+    $names = @($windows | ForEach-Object { "name=$($_.Current.Name) class=$($_.Current.ClassName) hwnd=$($_.Current.NativeWindowHandle)" }) -join ', ' 
     throw "Dialog '$Title' did not open. App windows: $names"
 }
 

@@ -65,6 +65,8 @@ async function connect(url) {
       clearTimeout(request.timer);
       if (event.error) request.reject(new Error(event.error.message));
       else request.resolve(event.result);
+    } else if (event.method === "Runtime.consoleAPICalled" || event.method === "Runtime.exceptionThrown") {
+      console.log("CDP", event.method, JSON.stringify(event.params).slice(0, 800));
     } else if (event.method === "Fetch.requestPaused") {
       const {requestId, request: paused} = event.params;
       const url = new URL(paused.url);
@@ -76,7 +78,9 @@ async function connect(url) {
       }
     }
   });
-  await send("Fetch.enable", {patterns: [{urlPattern: "http://*"}, {urlPattern: "https://*"}]});
+  await send("Runtime.enable");
+  await send("Network.enable");
+  await send("Network.setBlockedURLs", {urls:["*://local-ocr.invalid/*"]});
   return {
     blocked,
     close: () => socket.close(),
@@ -124,11 +128,22 @@ try {
     !document.querySelector("#ocr-engine-controls").hidden), "app and bundled OCR availability");
   assert.equal(await evaluate(() => document.querySelector("#ocr-engine").value), "tesseract");
 
-  function dialog(title, path) {
-    return run("powershell.exe", [
+  console.log("IPC after debugger attach:", await evaluate(() => window.__TAURI__.core.invoke("ndlocr_available")));
+  async function dialog(title, path) {
+    try {
+    return await run("powershell.exe", [
       "-NoProfile", "-File", join(scriptDir, "windows_dialog.ps1"),
       "-AppId", String(child.pid), "-Title", title, "-FileName", path,
     ], {timeout: 30_000, encoding: "utf8"});
+    } catch (error) {
+      console.log("After dialog failure", await evaluate(() => ({
+        fileError: document.querySelector("#file-error").textContent,
+        status: document.querySelector("#status").textContent,
+        visibility: document.visibilityState,
+        enabled: !document.querySelector("#open-pdf").disabled
+      })));
+      throw error;
+    }
   }
 
   async function importWith(engine) {
