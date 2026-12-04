@@ -1,19 +1,16 @@
 import assert from "node:assert/strict";
-import {spawn, execFile} from "node:child_process";
-import {mkdtemp, readFile, writeFile, copyFile, rm} from "node:fs/promises";
+import {spawn} from "node:child_process";
+import {mkdtemp, writeFile, copyFile, rm} from "node:fs/promises";
 import {createServer} from "node:net";
 import {tmpdir} from "node:os";
 import {dirname, join, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {setTimeout as delay} from "node:timers/promises";
-import {promisify} from "node:util";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
-const run = promisify(execFile);
 const text = "山口";
 const quantity = "137";
 const fileName = "手書き 表 OCR.pdf";
-const openTitle = "PDFを選択（検索用TXTも同時に選択できます）";
 const windowPath = resolve(process.argv[2]);
 const reportPath = resolve(process.argv[3]);
 
@@ -80,6 +77,12 @@ async function connect(url) {
   return {
     blocked,
     close: () => socket.close(),
+    async setFiles(selector, files) {
+      const {root} = await send("DOM.getDocument");
+      const {nodeId} = await send("DOM.querySelector", {nodeId: root.nodeId, selector});
+      assert(nodeId, `Missing file input ${selector}`);
+      await send("DOM.setFileInputFiles", {nodeId, files});
+    },
     async evaluate(fn, ...args) {
       const expression = `(${fn})(...${JSON.stringify(args)})`;
       const value = await send("Runtime.evaluate", {expression, returnByValue: true, awaitPromise: true});
@@ -124,12 +127,7 @@ try {
     !document.querySelector("#ocr-engine-controls").hidden), "app and bundled OCR availability");
   assert.equal(await evaluate(() => document.querySelector("#ocr-engine").value), "tesseract");
 
-  function dialog(title, path) {
-    return run("powershell.exe", [
-      "-NoProfile", "-File", join(scriptDir, "windows_dialog.ps1"),
-      "-AppId", String(child.pid), "-Title", title, "-FileName", path,
-    ], {timeout: 30_000, encoding: "utf8"});
-  }
+  assert(await evaluate(() => Boolean(crypto?.subtle)), "The Windows file picker can hash local files");
 
   async function importWith(engine) {
     await evaluate(value => {
@@ -148,9 +146,8 @@ try {
         }
       });
       window.timingObserver.observe(status, {childList: true});
-      document.querySelector("#open-pdf").click();
     }, engine);
-    await dialog(openTitle, fixture);
+    await webview.setFiles("#pdf-files", [fixture]);
     const elapsed = await until(async () => {
       const state = await evaluate(() => ({
         milliseconds: window.ocrTiming.milliseconds,
@@ -210,11 +207,12 @@ try {
   await evaluate(() => document.querySelector("#page-tables summary").click());
   const visibleRows = await evaluate(() => Array.from(document.querySelectorAll("#page-table-list tr"),
     row => Array.from(row.cells, cell => cell.textContent.trim()).filter(Boolean)));
-  await evaluate(() => document.querySelector("#save-txt").click());
-  await dialog("検索用TXTを書き出す", exported);
-  const output = await until(async () => {
-    try { return await readFile(exported, "utf8"); } catch { return undefined; }
-  }, "page text export");
+  const {name: exportedName, text: output} = await evaluate(async () => {
+    const module = await import(new URL("./app.mjs", location.href));
+    return module.currentPageText();
+  });
+  assert.equal(exportedName, "手書き 表 OCR.pages.txt");
+  await writeFile(exported, output, "utf8");
   const [magic, metadata] = output.split("\n");
   assert.equal(magic, "PDF-PAGE-TEXT 1");
   const tables = JSON.parse(metadata).tables["2"];
@@ -240,19 +238,21 @@ try {
     };
   }));
   await evaluate(() => setTimeout(() => location.reload(), 50));
-  await until(() => evaluate(() => document.documentElement.dataset.ready === "true" &&
-    !document.querySelector("#empty-state").hidden), "fresh viewer with no page cache");
-  await evaluate(() => document.querySelector("#open-txt").click());
-  await dialog("検索用TXTを選択", exported);
+  await until(async () => {
+    try {
+      return await evaluate(() => document.documentElement.dataset.ready === "true" &&
+        !document.querySelector("#empty-state")?.hidden);
+    } catch { return false; }
+  }, "fresh viewer with no page cache");
+  await webview.setFiles("#txt-file", [exported]);
   await until(() => evaluate(() => document.querySelector("#status").textContent.includes("TXTを受け取りました")),
     "TXT queued to open with the matching PDF");
   await evaluate(() => {
     const status = document.querySelector("#status");
     window.analysisStages = [];
     new MutationObserver(() => window.analysisStages.push(status.textContent)).observe(status, {childList: true});
-    document.querySelector("#open-pdf").click();
   });
-  await dialog(openTitle, fixture);
+  await webview.setFiles("#pdf-files", [fixture]);
   await until(() => evaluate(() => document.querySelector("#status").textContent === "2 / 2 ページ解析済み"),
     "matching PDF and exported TXT reloaded");
   assert.deepEqual(await search(quantity), [2]);

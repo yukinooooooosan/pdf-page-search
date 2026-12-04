@@ -13,6 +13,8 @@
       <button id="open-pdf" class="button primary" title="PDFと検索用TXTを一緒に選べます">PDFを開く</button>
       <button id="open-txt" class="button">TXTを読み込む</button>
       <button id="save-txt" class="button" disabled>TXTを書き出す</button>
+      <input id="pdf-files" type="file" accept=".pdf,.txt,application/pdf,text/plain" multiple hidden>
+      <input id="txt-file" type="file" accept=".txt,text/plain" hidden>
     </div>
     <p id="status" class="status" role="status" aria-live="polite">PDFを開いてください</p>
   </header>

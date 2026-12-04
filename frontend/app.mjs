@@ -329,6 +329,11 @@ async function acceptFiles(files) {
   fileError();
   const pdf = files.find(file => /\.pdf$/i.test(file.name));
   const text = files.find(file => /\.txt$/i.test(file.name));
+  if (files.length !== Number(Boolean(pdf)) + Number(Boolean(text))) {
+    for (const file of files) file.close();
+    fileError("PDFと、このアプリが書き出したTXTを各1ファイルまで開けます。");
+    return;
+  }
   if (pdf) {
     await loadPDF(pdf, text);
   } else if (!current || current.preparing) {
@@ -803,9 +808,24 @@ new ResizeObserver(() => {
   }, 100);
 }).observe(ui.viewer);
 
-async function openFromDialog(textOnly) {
-  try { await acceptFiles(await chooseFiles(textOnly)); }
-  catch (error) { fileError(error); }
+const webViewFilePicker = location.hostname === "tauri.localhost" && Boolean(globalThis.crypto?.subtle);
+for (const input of [$("pdf-files"), $("txt-file")]) {
+  input.onchange = () => {
+    const files = Array.from(input.files, file => ({
+      name: file.name, size: file.size,
+      slice: (start, end) => file.slice(start, end),
+      text: () => file.text(), fingerprint: () => core.fingerprint(file), close() {}
+    }));
+    input.value = "";
+    void acceptFiles(files).catch(fileError);
+  };
+}
+function openFromDialog(textOnly) {
+  if (webViewFilePicker) {
+    $(textOnly ? "txt-file" : "pdf-files").click();
+  } else {
+    void chooseFiles(textOnly).then(acceptFiles).catch(fileError);
+  }
 }
 $("open-pdf").onclick = $("empty-open").onclick = () => openFromDialog(false);
 $("open-txt").onclick = () => openFromDialog(true);
@@ -835,15 +855,21 @@ ui.pause.onclick = () => {
     updateProgress(current);
   } else void analyse(current);
 };
-ui.save.onclick = async () => {
-  if (!current?.fingerprint) { fileError("PDFとTXTを照合する準備が終わっていません。"); return; }
+export function currentPageText() {
   const session = current;
+  if (!session?.fingerprint) return;
   const sorted = new Map([...session.records].sort((a, b) => a[0] - b[0]));
   const text = core.encodeText({
     name: session.file.name, pages: session.pdf.numPages, fingerprint: session.fingerprint
   }, sorted);
+  return {name: `${session.file.name.replace(/\.pdf$/i, "")}.pages.txt`, text};
+}
+ui.save.onclick = async () => {
+  const output = currentPageText();
+  if (!output) { fileError("PDFとTXTを照合する準備が終わっていません。"); return; }
+  const session = current;
   try {
-    await saveText(`${session.file.name.replace(/\.pdf$/i, "")}.pages.txt`, text);
+    await saveText(output.name, output.text);
   } catch (error) {
     if (current === session) fileError(error);
   }
