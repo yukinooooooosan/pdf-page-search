@@ -2,7 +2,10 @@ export const header = "PDF-PAGE-TEXT 1";
 const pageHeading = /^=== PDF PAGE ([1-9]\d*) \((text|ocr|empty|error)\) ===$/;
 
 export function encodeText(document, records) {
-  const lines = [header, JSON.stringify(document)];
+  const tables = Object.fromEntries([...records].filter(([, record]) => record?.tables?.length)
+    .map(([page, record]) => [page, record.tables]));
+  const metadata = Object.keys(tables).length ? {...document, tables} : document;
+  const lines = [header, JSON.stringify(metadata)];
   for (const [page, record] of records.entries()) {
     if (!record) continue;
     lines.push(`=== PDF PAGE ${page} (${record.kind}) ===`);
@@ -41,7 +44,29 @@ export function decodeText(text) {
     }
   }
   finish();
+  // The original TXT reader ignores extra metadata and still sees the page text.
+  if (document.tables !== undefined) {
+    if (!document.tables || typeof document.tables !== "object" || Array.isArray(document.tables)) {
+      throw new Error("TXTの表データを読み取れません。");
+    }
+    for (const [page, tables] of Object.entries(document.tables)) {
+      const record = records.get(Number(page));
+      if (!record || !Array.isArray(tables) || !tables.every(validTable)) {
+        throw new Error("TXTの表データを読み取れません。");
+      }
+      record.tables = tables;
+    }
+  }
   return {document, records};
+}
+
+function validTable(table) {
+  const within = (value, limit) => Number.isSafeInteger(value) && value > 0 && value <= limit;
+  if (!table || !within(table.rows, 256) || !within(table.columns, 256) || !Array.isArray(table.cells) ||
+      table.cells.length > table.rows * table.columns) return false;
+  return table.cells.every(cell => cell && typeof cell.text === "string" &&
+    within(cell.row, table.rows) && within(cell.column, table.columns) &&
+    within(cell.rowSpan, table.rows - cell.row + 1) && within(cell.columnSpan, table.columns - cell.column + 1));
 }
 
 const cjkSpace = /([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])\s+(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])/gu;

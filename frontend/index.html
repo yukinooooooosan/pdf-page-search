@@ -29,6 +29,13 @@
         <ul id="history"></ul>
       </section>
       <div class="ocr-controls">
+        <div id="ocr-engine-controls" hidden>
+          <label for="ocr-engine">取り込み時のOCR</label>
+          <select id="ocr-engine">
+            <option value="tesseract">従来OCR（Tesseract）</option>
+            <option value="ndlocr">手書き・表（NDLOCR-Lite）</option>
+          </select>
+        </div>
         <label for="ocr-language">OCRの言語</label>
         <select id="ocr-language">
           <option value="jpn+eng">日本語・英語</option>
@@ -36,6 +43,10 @@
           <option value="eng">英語</option>
         </select>
         <button id="pause-ocr" class="button" disabled>解析を中断</button>
+        <details id="ocr-issues" open hidden>
+          <summary>解析できなかった箇所</summary>
+          <ul id="ocr-issue-list"></ul>
+        </details>
       </div>
     </aside>
     <section class="results-pane" aria-labelledby="results-heading">
@@ -63,6 +74,10 @@
           </div>
         </div>
       </div>
+      <details id="page-tables" hidden>
+        <summary id="page-tables-summary">認識した表</summary>
+        <div id="page-table-list"></div>
+      </details>
       <div id="viewer" tabindex="0" class="viewer">
         <div id="empty-state" class="empty-state">
           <div class="paper-icon" aria-hidden="true"><span></span><span></span><span></span></div>

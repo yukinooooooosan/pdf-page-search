@@ -64,6 +64,14 @@ export function saveText(name, text) {
   return invoke("save_text", {name, text});
 }
 
+export function ndlocrAvailable() {
+  return invoke("ndlocr_available");
+}
+
+export function recognizeNdlocr(image) {
+  return invoke("run_ndlocr", image);
+}
+
 export async function listenForDrop({overlay, drop, error}) {
   await Promise.all([
     listen("pdf-drop-overlay", event => overlay(event.payload)),

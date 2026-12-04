@@ -35,6 +35,14 @@ button:focus-visible, input:focus-visible, select:focus-visible, .viewer:focus-v
 .button.low { padding: 5px 8px; background: #f7f9f9; }
 .page-view-controls { display: flex; gap: 2px; }
 .page-view-controls .button[aria-pressed="true"] { background: var(--selected); border-color: var(--accent); }
+#ocr-engine-controls { display: grid; gap: 6px; }
+#ocr-issues { color: #ffd5c5; overflow-wrap: anywhere; }
+#ocr-issue-list { padding-inline-start: 18px; }
+#page-tables { padding: 7px 12px; background: #f7f9f9; border-bottom: 1px solid var(--edge); }
+#page-table-list { max-height: 28vh; overflow: auto; }
+#page-table-list table { margin: 8px 0; border-collapse: collapse; }
+#page-table-list td { border: 1px solid var(--edge); min-width: 2em; padding: 4px 8px; white-space: pre-wrap; }
+summary { cursor: pointer; }
 .status { margin: 0 0 0 auto; color: var(--muted); font-size: 12px; text-align: right; }
 .status.error { color: #9b3028; }
 .file-error {

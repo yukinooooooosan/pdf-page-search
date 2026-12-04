@@ -1,6 +1,8 @@
 import * as pdfjs from "./vendor/pdf/pdf.min.mjs";
 import * as core from "./core.mjs";
-import {chooseFiles, listenForDrop, openSample, saveText} from "./desktop.mjs";
+import {
+  chooseFiles, listenForDrop, ndlocrAvailable, openSample, recognizeNdlocr, saveText
+} from "./desktop.mjs";
 
 async function bytes(name) {
   const response = await fetch(new URL(`./vendor/${name}`, import.meta.url));
@@ -23,7 +25,7 @@ const ui = {
   viewer: $("viewer"), pages: $("page-list"), results: $("results"), history: $("history"),
   query: $("query"), submit: $("submit-search"), status: $("status"), count: $("results-count"),
   message: $("results-message"), name: $("file-name"), detail: $("file-detail"), empty: $("empty-state"),
-  save: $("save-txt"), pause: $("pause-ocr"), language: $("ocr-language"),
+  save: $("save-txt"), pause: $("pause-ocr"), engine: $("ocr-engine"), language: $("ocr-language"),
   all: $("all-pages"), matching: $("matching-pages"),
   zoomFit: $("zoom-fit"), zoomIn: $("zoom-in"), zoomOut: $("zoom-out")
 };
@@ -34,6 +36,7 @@ let ocrScript;
 let ocrWorkerURL;
 let loadingPDF;
 let composition = false;
+let displayedTables;
 const recordsToShow = ["text", "ocr", "empty"];
 
 function notice(message, error = false) {
@@ -53,6 +56,51 @@ function addRecord(session, page, record) {
   if (session.records.get(page)?.kind === "error") session.errors--;
   if (record.kind === "error") session.errors++;
   session.records.set(page, {...record, normalized: core.normalizeText(record.text)});
+  const issues = [...(record.warnings ?? [])];
+  if (record.kind === "error") issues.unshift(record.error ?? "前回の解析で失敗しました。");
+  const changed = issues.length || session.issues.delete(page);
+  if (issues.length) session.issues.set(page, issues);
+  if (current === session && changed) showIssues(session);
+  if (current === session && page === session.active) showTables(record.tables);
+}
+
+function showIssues(session) {
+  const list = $("ocr-issue-list");
+  const fragment = document.createDocumentFragment();
+  for (const [page, issues] of session?.issues ?? []) {
+    for (const reason of issues) {
+      const item = document.createElement("li");
+      item.textContent = `${page}ページ目 · ${reason}`;
+      fragment.append(item);
+    }
+  }
+  list.replaceChildren(fragment);
+  $("ocr-issues").hidden = !list.childElementCount;
+}
+
+function showTables(tables) {
+  if (displayedTables === tables) return;
+  displayedTables = tables;
+  $("page-tables").hidden = !tables?.length;
+  $("page-tables-summary").textContent = `認識した表（${tables?.length ?? 0}件）`;
+  const elements = (tables ?? []).map((table, index) => {
+    const element = document.createElement("table");
+    element.createCaption().textContent = `表 ${index + 1}`;
+    const body = element.createTBody();
+    const rows = Array.from({length: table.rows}, () => body.insertRow());
+    for (const cell of [...table.cells].sort((a, b) => a.row - b.row || a.column - b.column)) {
+      const td = rows[cell.row - 1].insertCell();
+      td.rowSpan = cell.rowSpan;
+      td.colSpan = cell.columnSpan;
+      td.textContent = cell.text;
+    }
+    return element;
+  });
+  $("page-table-list").replaceChildren(...elements);
+}
+
+function recognitionKey(session) {
+  return session.engine === "ndlocr" ? "ndlocr-lite-2.0.0" : session.language;
 }
 
 function openCache() {
@@ -73,8 +121,9 @@ async function loadCachedPages(session) {
     const data = [];
     try {
       const transaction = db.transaction("pages", "readonly");
+      const key = [session.fingerprint, recognitionKey(session)];
       const cursor = transaction.objectStore("pages").openCursor(
-        IDBKeyRange.bound([session.fingerprint, session.language, 1], [session.fingerprint, session.language, session.pdf.numPages])
+        IDBKeyRange.bound([...key, 1], [...key, session.pdf.numPages])
       );
       cursor.onsuccess = () => {
         const item = cursor.result;
@@ -89,11 +138,13 @@ async function loadCachedPages(session) {
   });
 }
 async function savePage(session, page, record) {
+  if (!session.fingerprint || record.kind === "error") return;
+  const key = [session.fingerprint, recognitionKey(session), page];
   const db = await cache;
-  if (!db || !session.fingerprint || record.kind === "error") return;
+  if (!db) return;
   try {
     const transaction = db.transaction("pages", "readwrite");
-    transaction.objectStore("pages").put(record, [session.fingerprint, session.language, page]);
+    transaction.objectStore("pages").put(record, key);
   } catch { /* TXT export remains available when browser storage is disabled. */ }
 }
 function historyKey(session) { return `pdf-page-search-history:${session.fingerprint}`; }
@@ -133,8 +184,12 @@ function updateProgress(session) {
   ui.pause.disabled = session.preparing || (session.running && session.pauseRequested) ||
     (!session.running && searchable === session.pdf.numPages);
   ui.pause.textContent = session.running ? (session.pauseRequested ? "中断待ち" : "解析を中断") : "解析を再開";
-  ui.language.disabled = session.running || session.preparing;
+  updateOCRControls();
 }
+function updateOCRControls() {
+  ui.language.disabled = ui.engine.value === "ndlocr" || Boolean(current?.running || current?.preparing);
+}
+
 function showDocument(session) {
   ui.empty.hidden = true;
   ui.name.textContent = session.file.name;
@@ -163,6 +218,7 @@ class FileRanges extends pdfjs.PDFDataRangeTransport {
 }
 async function loadPDF(file, textFile) {
   const loadID = ++pendingPDFLoad;
+  const engine = ui.engine.value;
   const selectedTXT = textFile ?? pendingTXT;
   if (textFile && pendingTXT) pendingTXT.close();
   pendingTXT = undefined;
@@ -178,6 +234,8 @@ async function loadPDF(file, textFile) {
   }
   for (const element of [ui.submit, ui.save, ui.pause, ui.zoomFit, ui.zoomIn, ui.zoomOut]) element.disabled = true;
   showPageView();
+  showIssues();
+  showTables();
   ui.results.replaceChildren();
   ui.history.replaceChildren();
   ui.count.textContent = "";
@@ -217,7 +275,7 @@ async function loadPDF(file, textFile) {
     const firstViewport = firstPage.getViewport({scale: 1});
     session = {
       file, pdf, dispose, aspect: firstViewport.width / firstViewport.height, aspects: new Map(),
-      records: new Map(), resolved: 0, errors: 0, history: [], query: "", matches: [], showMatchesOnly: false,
+      records: new Map(), issues: new Map(), engine, resolved: 0, errors: 0, history: [], query: "", matches: [], showMatchesOnly: false,
       zoom: 1, active: 1, preparing: true, viewerWidth: ui.viewer.clientWidth, language: ui.language.value
     };
     loadingPDF = undefined;
@@ -368,19 +426,42 @@ async function recognizePage(session, page, worker) {
   canvas.height = Math.ceil(viewport.height);
   try {
     await page.render({canvas, viewport}).promise;
-    if (session.closed) return "";
+    if (session.closed) return {text: ""};
+    if (session.engine === "ndlocr") {
+      const image = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+      if (!image) throw new Error("ページをPNG画像に変換できませんでした。");
+      return recognizeNdlocr(new Uint8Array(await image.arrayBuffer()));
+    }
     const result = await worker.recognize(canvas);
-    return result.data.text.trim();
+    return {text: result.data.text.trim()};
   } finally {
     canvas.width = canvas.height = 0;
   }
 }
+function ndlocrText(raw, result) {
+  const existing = core.normalizeText(raw);
+  const lines = result.text.split("\n").filter(line => {
+    const normalized = core.normalizeText(line);
+    return normalized && !existing.includes(normalized);
+  });
+  const initial = [raw, ...lines].filter(Boolean);
+  const recognized = core.normalizeText(initial.join("\n"));
+  const cellTexts = new Set(result.tables.flatMap(table => table.cells.map(cell => cell.text)));
+  for (const text of cellTexts) {
+    const normalized = core.normalizeText(text);
+    if (normalized && !recognized.includes(normalized)) initial.push(text);
+  }
+  return initial.join("\n");
+}
+
 async function analyse(session) {
   if (session.running || session.preparing || session.closed) return;
-  if (session.language !== ui.language.value) {
+  if (session.engine === "tesseract" && ui.engine.value === "tesseract" && session.language !== ui.language.value) {
     session.language = ui.language.value;
     const preserved = [...session.records].filter(([, record]) => record.kind === "text");
     session.records.clear();
+    session.issues.clear();
+    showIssues(session);
     session.resolved = session.errors = 0;
     for (const [page, record] of preserved) addRecord(session, page, record);
     showResults(session);
@@ -395,22 +476,28 @@ async function analyse(session) {
       const old = session.records.get(n);
       if (old && recordsToShow.includes(old.kind)) continue;
       let record;
+      let raw = "";
       try {
         session.stage = `${n}ページ目を解析中`;
         updateProgress(session);
         const page = await session.pdf.getPage(n);
-        const raw = await extractText(page);
-        if (raw) {
+        raw = await extractText(page);
+        if (session.engine === "ndlocr") {
+          const result = await recognizePage(session, page);
+          if (session.closed) break;
+          const text = ndlocrText(raw, result);
+          record = {kind: text ? "ocr" : "empty", text, tables: result.tables, warnings: result.warnings};
+        } else if (raw) {
           record = {kind: "text", text: raw};
         } else {
           if (workerFailure) throw workerFailure;
           try { worker ??= await getOCR(session.language); }
           catch (error) { workerFailure = error; throw error; }
-          const text = await recognizePage(session, page, worker);
+          const {text} = await recognizePage(session, page, worker);
           record = {kind: text ? "ocr" : "empty", text};
         }
       } catch (error) {
-        record = {kind: "error", text: ""};
+        record = {kind: "error", text: raw, error: errorText(error)};
         console.error(`Page ${n}:`, error);
       }
       if (session.closed) break;
@@ -608,6 +695,7 @@ function jump(number) {
 }
 function setActive(session, number) {
   session.active = number;
+  showTables(session.records.get(number)?.tables);
   if (number !== undefined) session.lastViewedPage = number;
   const old = ui.results.querySelector('button[aria-current="true"]');
   if (old && Number(old.dataset.page) !== number) old.setAttribute("aria-current", "false");
@@ -739,6 +827,7 @@ ui.matching.onclick = () => setPageView(true);
 ui.zoomFit.onclick = () => zoom(1);
 ui.zoomIn.onclick = () => current && zoom(current.zoom + .2);
 ui.zoomOut.onclick = () => current && zoom(current.zoom - .2);
+ui.engine.onchange = updateOCRControls;
 ui.pause.onclick = () => {
   if (!current) return;
   if (current.running) {
@@ -764,4 +853,5 @@ await listenForDrop({
   drop: files => { void acceptFiles(files).catch(fileError); },
   error: fileError
 }).catch(fileError);
+if (await ndlocrAvailable().catch(() => false)) $("ocr-engine-controls").hidden = false;
 document.documentElement.dataset.ready = "true";

@@ -16,6 +16,8 @@ use sha2::{Digest, Sha256};
 use tauri::{AppHandle, DragDropEvent, Emitter, Manager, State, WebviewEvent};
 use tauri_plugin_dialog::DialogExt;
 
+mod ndlocr;
+
 #[cfg(feature = "smoke-test")]
 mod smoke;
 
@@ -278,7 +280,8 @@ fn emit_dropped_files(webview: &tauri::Webview, paths: Vec<PathBuf>) {
 macro_rules! desktop_commands {
     ($($extra:path),*) => {
         tauri::generate_handler![
-            choose_files, open_sample, read_range, file_fingerprint, close_file, save_text
+            choose_files, open_sample, read_range, file_fingerprint, close_file, save_text,
+            ndlocr::ndlocr_available, ndlocr::run_ndlocr
             $(, $extra)*
         ]
     };
@@ -302,6 +305,9 @@ fn main() {
                 }
             }
         });
+
+    #[cfg(windows)]
+    let builder = builder.manage(ndlocr::windows::WorkerSlot::default());
 
     #[cfg(feature = "smoke-test")]
     let builder = smoke::install(builder).invoke_handler(desktop_commands!(smoke::smoke_control));

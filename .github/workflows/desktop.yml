@@ -35,36 +35,71 @@ jobs:
         with:
           python-version: "3.12"
       - run: rustup target add x86_64-pc-windows-msvc
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            src-tauri/target/x86_64-pc-windows-msvc/release
+            src-tauri/target/release
+          key: ${{ runner.os }}-msvc-${{ hashFiles('src-tauri/Cargo.lock') }}
       - run: npm ci
       - run: python scripts/prepare_frontend.py
       - run: npm run tauri -- build --ci --no-bundle --target x86_64-pc-windows-msvc -- --locked
-      - name: Package the exe and the offline WebView2 installer
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $folder = 'PDFPageSearch-windows-x64'
-          New-Item -ItemType Directory -Path $folder | Out-Null
-          Copy-Item 'src-tauri/target/x86_64-pc-windows-msvc/release/pdf-page-search.exe' "$folder/PDFPageSearch.exe"
-          Copy-Item 'README.md', 'dist/sample.pdf' $folder
-          Copy-Item 'dist/licenses' $folder -Recurse
-          $installer = "$folder/MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
-          Invoke-WebRequest 'https://go.microsoft.com/fwlink/?linkid=2124701' -OutFile $installer
-          $signature = Get-AuthenticodeSignature $installer
-          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') {
-            throw "WebView2 installer signature: $($signature.Status) $($signature.StatusMessage)"
-          }
-          Compress-Archive -Path $folder -DestinationPath "$folder.zip"
+      - uses: actions/checkout@v6
+        with:
+          repository: ndl-lab/ndlocr-lite
+          ref: 1f3adc7af311af1ce4cbbd4d9089f30781d01313
+          path: .upstream/ndlocr-lite
+          persist-credentials: false
+      - name: Package the exe and offline OCR runtime
+        run: python scripts/package_windows.py .upstream/ndlocr-lite src-tauri/target/x86_64-pc-windows-msvc/release/pdf-page-search.exe
       - uses: actions/upload-artifact@v6
         with:
           name: PDFPageSearch-windows-x64
           path: PDFPageSearch-windows-x64.zip
           if-no-files-found: error
           compression-level: 0
-      - name: Verify the Windows desktop window
+
+  windows-verify:
+    name: Verify the extracted Windows ZIP
+    needs: windows
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v7
+        with:
+          name: PDFPageSearch-windows-x64
+      - name: Extract and inspect the distribution
+        run: python scripts/check_windows_zip.py PDFPageSearch-windows-x64.zip extracted
+      - name: Verify both engines in the distributed executable
+        shell: pwsh
         run: |
-          npm run tauri -- build --ci --no-bundle --features smoke-test --target x86_64-pc-windows-msvc -- --locked
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python scripts/run_native_smoke.py src-tauri/target/x86_64-pc-windows-msvc/release/pdf-page-search.exe
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path (Get-Location) 'extracted/PDFPageSearch-windows-x64'
+          $app = Join-Path $root 'PDFPageSearch.exe'
+          $python = Join-Path $root 'ndlocr/runtime/python.exe'
+          $exeRule = 'PDFPageSearch verification - app offline'
+          $ocrRule = 'PDFPageSearch verification - NDLOCR offline'
+          try {
+            New-NetFirewallRule -DisplayName $exeRule -Direction Outbound -Program $app -Action Block | Out-Null
+            New-NetFirewallRule -DisplayName $ocrRule -Direction Outbound -Program $python -Action Block | Out-Null
+            node scripts/verify_windows_app.mjs $app windows-ocr-verification.json
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Add-Content $env:GITHUB_STEP_SUMMARY '### Extracted Windows application and OCR checks'
+            Add-Content $env:GITHUB_STEP_SUMMARY '```json'
+            Get-Content windows-ocr-verification.json | Add-Content $env:GITHUB_STEP_SUMMARY
+            Add-Content $env:GITHUB_STEP_SUMMARY '```'
+          } finally {
+            Remove-NetFirewallRule -DisplayName $exeRule -ErrorAction SilentlyContinue
+            Remove-NetFirewallRule -DisplayName $ocrRule -ErrorAction SilentlyContinue
+          }
 
   macos:
     name: macOS Apple Silicon
