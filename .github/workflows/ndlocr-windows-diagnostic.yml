@@ -1,4 +1,4 @@
-name: Diagnose Windows file picker on the packaged app
+name: Probe Windows OCR through the packaged runtime
 on:
   push:
     branches: ['diagnostics/ndlocr-dialog']
@@ -21,7 +21,7 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           name: PDFPageSearch-windows-x64
-          run-id: 47233058467
+          run-id: 47233914965
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Extract and inspect the distribution
         run: python scripts/check_windows_zip.py PDFPageSearch-windows-x64.zip extracted
